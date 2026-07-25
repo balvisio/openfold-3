@@ -132,6 +132,8 @@ class PairFormerBlock(nn.Module):
         inplace_safe: bool = False,
         _mask_trans: bool = True,
         _attn_chunk_size: int | None = None,
+        *,
+        use_cueq_attention_pair_bias: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Args:
@@ -166,6 +168,9 @@ class PairFormerBlock(nn.Module):
                 Whether to mask the output of the transition layers
             _attn_chunk_size:
                 Inference-time subbatch size for attention. If None, uses chunk
+            use_cueq_attention_pair_bias:
+                Whether to run AttentionPairBias as a single fused
+                cuEquivariance op
         Returns:
             s:
                 [*, N_token, C_s] Single embedding
@@ -197,6 +202,7 @@ class PairFormerBlock(nn.Module):
                 mask=single_mask,
                 use_deepspeed_evo_attention=use_deepspeed_evo_attention,
                 use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+                use_cueq_attention_pair_bias=use_cueq_attention_pair_bias,
                 use_triton_triangle_kernels=use_triton_triangle_kernels,
                 use_lma=use_lma,
             ),
@@ -332,6 +338,8 @@ class PairFormerStack(nn.Module):
         use_lma: bool,
         inplace_safe: bool,
         _mask_trans: bool,
+        *,
+        use_cueq_attention_pair_bias: bool,
     ):
         """
         Partially initialize the PairFormer blocks. Optionally add cache clearing
@@ -349,6 +357,7 @@ class PairFormerStack(nn.Module):
                 chunk_size=chunk_size,
                 use_deepspeed_evo_attention=use_deepspeed_evo_attention,
                 use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+                use_cueq_attention_pair_bias=use_cueq_attention_pair_bias,
                 use_triton_triangle_kernels=use_triton_triangle_kernels,
                 use_lma=use_lma,
                 inplace_safe=inplace_safe,
@@ -410,6 +419,8 @@ class PairFormerStack(nn.Module):
         use_lma: bool = False,
         inplace_safe: bool = False,
         _mask_trans: bool = True,
+        *,
+        use_cueq_attention_pair_bias: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Args:
@@ -437,6 +448,9 @@ class PairFormerStack(nn.Module):
                 Whether inplace operations can be performed
             _mask_trans:
                 Whether to mask the output of the transition layers
+            use_cueq_attention_pair_bias:
+                Whether to run AttentionPairBias as a single fused
+                cuEquivariance op
         Returns:
             s:
                 [*, N_token, C_s] Single embedding
@@ -451,6 +465,7 @@ class PairFormerStack(nn.Module):
             chunk_size=chunk_size,
             use_deepspeed_evo_attention=use_deepspeed_evo_attention,
             use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+            use_cueq_attention_pair_bias=use_cueq_attention_pair_bias,
             use_triton_triangle_kernels=use_triton_triangle_kernels,
             use_lma=use_lma,
             inplace_safe=inplace_safe,

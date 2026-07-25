@@ -99,6 +99,7 @@ model_config = mlc.ConfigDict(
                     # exclusive with use_lma.
                     "use_deepspeed_evo_attention": False,
                     "use_cueq_triangle_kernels": False,
+                    "use_cueq_attention_pair_bias": False,
                     # Use Triton-based memory-efficient attention kernel. Mutually
                     # exclusive with use_deepspeed_evo_attention and use_lma.
                     "use_triton_triangle_kernels": False,
@@ -115,6 +116,7 @@ model_config = mlc.ConfigDict(
                     "tune_chunk_size": tune_chunk_size,
                     "use_deepspeed_evo_attention": False,
                     "use_cueq_triangle_kernels": False,
+                    "use_cueq_attention_pair_bias": False,
                     "use_triton_triangle_kernels": True,
                     "use_lma": False,
                     "msa_module": {

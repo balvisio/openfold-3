@@ -381,14 +381,14 @@ torch = { version = "*", index = "https://download.pytorch.org/whl/cu130" }
 #
 
 [feature.cuequivariance-cuda12.target."*-cuda12".pypi-dependencies]
-cuequivariance = ">=0.8"
-cuequivariance-torch = ">=0.8"
-cuequivariance-ops-torch-cu12 = ">=0.8"
+cuequivariance = ">=0.11"
+cuequivariance-torch = ">=0.11"
+cuequivariance-ops-torch-cu12 = ">=0.11"
 
 [feature.cuequivariance-cuda13.target."*-cuda13".pypi-dependencies]
-cuequivariance = ">=0.8"
-cuequivariance-torch = ">=0.8"
-cuequivariance-ops-torch-cu13 = ">=0.8"
+cuequivariance = ">=0.11"
+cuequivariance-torch = ">=0.11"
+cuequivariance-ops-torch-cu13 = ">=0.11"
 
 
 # --- Openfold3 style MSA generation

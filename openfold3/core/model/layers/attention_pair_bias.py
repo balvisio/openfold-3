@@ -16,11 +16,14 @@
 
 """Attention layer with pair bias."""
 
+import math
+
 import torch
 from ml_collections import ConfigDict
 from torch import nn
 
 import openfold3.core.config.default_linear_init_config as lin_init
+from openfold3.core.kernels.cueq_utils import is_cuequivariance_available
 from openfold3.core.model.primitives import (
     AdaLN,
     Attention,
@@ -29,6 +32,13 @@ from openfold3.core.model.primitives import (
 )
 from openfold3.core.utils.atom_attention_block_utils import convert_single_rep_to_blocks
 from openfold3.core.utils.tensor_utils import permute_final_dims
+
+cueq_is_installed = is_cuequivariance_available()
+if cueq_is_installed:
+    from cuequivariance_torch import attention_pair_bias as cueq_attention_pair_bias
+
+# Mask sentinel the fused cuEquivariance kernels are specialized on.
+_CUEQ_MASK_INF = 1e6
 
 
 class AttentionPairBias(nn.Module):
@@ -165,6 +175,151 @@ class AttentionPairBias(nn.Module):
 
         return biases
 
+    def _cueq_pair_bias_supported(
+        self,
+        a: torch.Tensor,
+        z: torch.Tensor,
+        mask: torch.Tensor | None,
+        use_high_precision_attention: bool,
+    ) -> bool:
+        """Whether this layer and these inputs are expressible as the fused op.
+
+        The op applies a fixed LayerNorm to the single representation, so it
+        covers the trunk form of Algorithm 24 only. Anything outside that
+        contract falls back to the eager path rather than erroring, because
+        the flag is set globally but reaches layers with different configs.
+
+        Args:
+            a:
+                [*, N, C_q] Token or atom-level embedding
+            z:
+                [*, N, N, C_z] Pair embedding
+            mask:
+                [*, N] Mask for token or atom-level embedding
+            use_high_precision_attention:
+                Whether the caller asked for high precision attention
+
+        Returns:
+            Whether the fused op can be used.
+        """
+        # AdaLN is a per-token affine derived from s, so it cannot be folded
+        # into the static LayerNorm weights the op applies internally.
+        if self.use_ada_layer_norm:
+            return False
+
+        # The op always gates the attention output and always applies a
+        # LayerNorm scale to the single representation.
+        if self.mha.linear_g is None or self.layer_norm_a.weight is None:
+            return False
+
+        # The op takes a single eps for both of its layer norms.
+        if self.layer_norm_a.eps != self.layer_norm_z.eps:
+            return False
+
+        # The op has no fp32-softmax mode.
+        if use_high_precision_attention:
+            return False
+
+        # Self attention over a square pair representation.
+        n_token = a.shape[-2]
+        if z.shape[-3] != n_token or z.shape[-2] != n_token:
+            return False
+
+        # The single representation may carry replicas (M) that share one pair
+        # representation, but only in whole multiples of the pair batch.
+        single_batch = math.prod(a.shape[:-2])
+        pair_batch = math.prod(z.shape[:-3])
+        if single_batch % pair_batch != 0:
+            return False
+
+        # The op infers the multiplicity expansion from whether the mask is
+        # batched by the pair batch or by the single batch, so it has to be
+        # one of the two.
+        if mask is None:
+            return True
+
+        return mask.shape[-1] == n_token and math.prod(mask.shape[:-1]) in (
+            pair_batch,
+            single_batch,
+        )
+
+    def _cueq_pair_bias(
+        self,
+        a: torch.Tensor,
+        z: torch.Tensor,
+        mask: torch.Tensor | None,
+    ) -> torch.Tensor:
+        """Run the whole layer as one fused cuEquivariance op.
+
+        The op consumes this layer's own parameters and applies the same
+        sequence of operations as the eager path (LayerNorm, q/k/v/gate
+        projections, pair bias, masked softmax, gate, output projection), so
+        results agree up to kernel precision. The one exception is rows with
+        no valid key, which use a different mask sentinel here; see the
+        comment on inf below.
+
+        Args:
+            a:
+                [*, N, C_q] Token or atom-level embedding
+            z:
+                [*, N, N, C_z] Pair embedding
+            mask:
+                [*, N] Mask for token or atom-level embedding
+
+        Returns:
+            [*, N, C_q] attention updated token or atom-level embedding
+        """
+        batch_dims = a.shape[:-2]
+        n_token, c_a = a.shape[-2:]
+
+        # The op takes the pair representation as [B, N, N, C_z] and the single
+        # representation as [B * M, N, C_q], where M replicas share one pair
+        # representation. It expands the pair batch with repeat_interleave, so
+        # flattening both preserves the B-major ordering it expects.
+        single_repr = a.reshape(-1, n_token, c_a)
+        pair_repr = z.reshape(-1, n_token, n_token, self.c_z)
+
+        # The op accepts a mask batched as either B or B * M and derives the
+        # multiplicity expansion from which one it gets, so flatten whatever
+        # batch dims the caller supplied rather than forcing one layout.
+        if mask is not None:
+            mask = mask.reshape(-1, n_token)
+
+        # attn_scale is left at its default of 1 / sqrt(head_dim). The op reads
+        # head_dim off w_proj_q, which gives self.mha.c_hidden, matching the
+        # scaling Attention._prep_qkv applies.
+        a, _ = cueq_attention_pair_bias(
+            single_repr=single_repr,
+            pair_repr=pair_repr,
+            mask=mask,
+            num_heads=self.mha.no_heads,
+            w_ln_a=self.layer_norm_a.weight,
+            b_ln_a=self.layer_norm_a.bias,
+            w_proj_q=self.mha.linear_q.weight,
+            b_proj_q=self.mha.linear_q.bias,
+            w_proj_k=self.mha.linear_k.weight,
+            w_proj_v=self.mha.linear_v.weight,
+            w_proj_g=self.mha.linear_g.weight,
+            w_proj_o=self.mha.linear_o.weight,
+            w_proj_z=self.linear_z.weight,
+            b_proj_o=self.mha.linear_o.bias,
+            b_proj_z=self.linear_z.bias,
+            w_ln_z=self.layer_norm_z.weight,
+            b_ln_z=self.layer_norm_z.bias,
+            # The op's fused kernels specialize on this sentinel and refuse
+            # any other value, so it is used here in place of self.inf. Rows
+            # with at least one valid key are unaffected, since exp of either
+            # sentinel flushes to zero; fully masked rows attend by pair bias
+            # rather than uniformly.
+            inf=_CUEQ_MASK_INF,
+            eps=self.layer_norm_a.eps,
+            b_proj_k=self.mha.linear_k.bias,
+            b_proj_v=self.mha.linear_v.bias,
+            b_proj_g=self.mha.linear_g.bias,
+        )
+
+        return a.reshape(*batch_dims, n_token, c_a)
+
     def forward(
         self,
         a: torch.Tensor,
@@ -176,6 +331,8 @@ class AttentionPairBias(nn.Module):
         use_triton_triangle_kernels: bool = False,
         use_lma: bool = False,
         use_high_precision_attention: bool = False,
+        *,
+        use_cueq_attention_pair_bias: bool = False,
     ) -> torch.Tensor:
         """
         Args:
@@ -196,9 +353,30 @@ class AttentionPairBias(nn.Module):
                 Whether to use LMA
             use_high_precision_attention:
                 Whether to run attention in high precision
+            use_cueq_attention_pair_bias:
+                Whether to run the whole layer as a single fused
+                cuEquivariance op. Takes precedence over the other kernel
+                options, which then go unused. Layers whose configuration is
+                outside the op's contract (notably AdaLN ones) silently fall
+                back to the eager path
         Returns
             [*, N, C_q] attention updated token or atom-level embedding
         """
+        if use_cueq_attention_pair_bias:
+            if not cueq_is_installed:
+                raise ValueError(
+                    "Running with `use_cueq_attention_pair_bias` but package is "
+                    "not installed. See documentation for installation "
+                    "instructions."
+                )
+            if self._cueq_pair_bias_supported(
+                a=a,
+                z=z,
+                mask=mask,
+                use_high_precision_attention=use_high_precision_attention,
+            ):
+                return self._cueq_pair_bias(a=a, z=z, mask=mask)
+
         a = self.layer_norm_a(a, s) if self.use_ada_layer_norm else self.layer_norm_a(a)
 
         biases = self._prep_bias(a=a, z=z, mask=mask)

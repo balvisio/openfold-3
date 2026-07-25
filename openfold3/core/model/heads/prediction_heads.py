@@ -129,6 +129,8 @@ class PairformerEmbedding(nn.Module):
         inplace_safe: bool = False,
         offload_inference: bool = False,
         _mask_trans: bool = True,
+        *,
+        use_cueq_attention_pair_bias: bool = False,
     ):
         batch_dims = x_pred.shape[:-2]
         no_samples = x_pred.shape[-3]
@@ -154,6 +156,7 @@ class PairformerEmbedding(nn.Module):
                 chunk_size=chunk_size,
                 use_deepspeed_evo_attention=use_deepspeed_evo_attention,
                 use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+                use_cueq_attention_pair_bias=use_cueq_attention_pair_bias,
                 use_triton_triangle_kernels=use_triton_triangle_kernels,
                 use_lma=use_lma,
                 inplace_safe=inplace_safe,
@@ -187,6 +190,8 @@ class PairformerEmbedding(nn.Module):
         use_lma: bool = False,
         inplace_safe: bool = False,
         _mask_trans: bool = True,
+        *,
+        use_cueq_attention_pair_bias: bool = False,
     ):
         zij = self.embed_zij(si_input=si_input, zij=zij, x_pred=x_pred)
 
@@ -225,6 +230,7 @@ class PairformerEmbedding(nn.Module):
             chunk_size=chunk_size,
             use_deepspeed_evo_attention=use_deepspeed_evo_attention,
             use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+            use_cueq_attention_pair_bias=use_cueq_attention_pair_bias,
             use_triton_triangle_kernels=use_triton_triangle_kernels,
             use_lma=use_lma,
             inplace_safe=inplace_safe,
@@ -253,6 +259,8 @@ class PairformerEmbedding(nn.Module):
         offload_inference: bool = False,
         _mask_trans: bool = True,
         apply_per_sample: bool = False,
+        *,
+        use_cueq_attention_pair_bias: bool = False,
     ):
         """
         Args:
@@ -290,6 +298,9 @@ class PairformerEmbedding(nn.Module):
                 This is a memory optimization which is only used during
                 validation/inference and will depend on the number of samples
                 in the full rollout.
+            use_cueq_attention_pair_bias:
+                Whether to run AttentionPairBias as a single fused
+                cuEquivariance op
 
 
         Returns:
@@ -335,6 +346,7 @@ class PairformerEmbedding(nn.Module):
                 chunk_size=chunk_size,
                 use_deepspeed_evo_attention=use_deepspeed_evo_attention,
                 use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+                use_cueq_attention_pair_bias=use_cueq_attention_pair_bias,
                 use_triton_triangle_kernels=use_triton_triangle_kernels,
                 use_lma=use_lma,
                 inplace_safe=inplace_safe,
@@ -352,6 +364,7 @@ class PairformerEmbedding(nn.Module):
                 chunk_size=chunk_size,
                 use_deepspeed_evo_attention=use_deepspeed_evo_attention,
                 use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+                use_cueq_attention_pair_bias=use_cueq_attention_pair_bias,
                 use_triton_triangle_kernels=use_triton_triangle_kernels,
                 use_lma=use_lma,
                 inplace_safe=inplace_safe,

@@ -35,3 +35,26 @@ model_update:
 ```
 
 This runner.yml is specifically for inference, but similar settings can be used for training. 
+
+## Attention pair bias
+
+OF3 also supports the cuEquivariance [attention_pair_bias](https://docs.nvidia.com/cuda/cuequivariance/api/generated/cuequivariance_torch.attention_pair_bias.html) op, which runs a whole `AttentionPairBias` layer (AF3 Algorithm 24) as a single call: the LayerNorm of the single representation, the q/k/v/gate projections, the pair bias `Linear(LayerNorm(z))`, the masked softmax attention, the output gate and the output projection. It consumes the layer's own parameters, so it needs no checkpoint changes and can be toggled on a trained model.
+
+Enable it with a separate flag, since its support envelope differs from the triangle kernels:
+
+```yaml
+model_update:
+  custom:
+    settings:
+      memory:
+        eval:
+          use_cueq_attention_pair_bias: true
+```
+
+This flag is independent of `use_cueq_triangle_kernels`; the two can be enabled together. Where it applies, it takes precedence over the other kernel options for that layer.
+
+It covers the Pairformer trunk and the confidence Pairformer only. The diffusion transformer and the atom transformer keep the eager path and fall back silently, because the op applies a fixed LayerNorm to the single representation, whereas those layers use AdaLN, a per-token affine derived from the single embedding `s` that cannot be folded into static LayerNorm weights. Layers requesting high precision attention also fall back, as the op has no fp32-softmax mode.
+
+The op does support multiplicity, that is several single representations sharing one pair representation, and this adapter passes those shapes through. Note only that the fused whole-operation kernel is restricted to multiplicity 1; higher multiplicities are still handled, by the pair projection plus attention route.
+
+Like the triangle kernels, the op falls back to its own native PyTorch implementation for short sequences (threshold controlled by the `CUEQ_ATTENTION_PAIR_BIAS_FALLBACK_THRESHOLD` environment variable) and for devices, dtypes and shapes outside its measured envelope. Its fastest routes require BF16 or FP16 activations on H100 or B200.

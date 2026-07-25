@@ -103,6 +103,8 @@ class AuxiliaryHeadsAllAtom(nn.Module):
         inplace_safe: bool = False,
         offload_inference: bool = False,
         _mask_trans: bool = True,
+        *,
+        use_cueq_attention_pair_bias: bool = False,
     ):
         """
         Args:
@@ -140,6 +142,9 @@ class AuxiliaryHeadsAllAtom(nn.Module):
                 Whether to offload some computation to CPU
             _mask_trans:
                 Whether to mask the output of the transition layers
+            use_cueq_attention_pair_bias:
+                Whether to run AttentionPairBias as a single fused
+                cuEquivariance op
 
         Returns:
             aux_out:
@@ -207,6 +212,7 @@ class AuxiliaryHeadsAllAtom(nn.Module):
             chunk_size=chunk_size,
             use_deepspeed_evo_attention=use_deepspeed_evo_attention,
             use_cueq_triangle_kernels=use_cueq_triangle_kernels,
+            use_cueq_attention_pair_bias=use_cueq_attention_pair_bias,
             use_triton_triangle_kernels=use_triton_triangle_kernels,
             use_lma=use_lma,
             inplace_safe=inplace_safe,
